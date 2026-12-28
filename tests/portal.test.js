@@ -18,9 +18,9 @@ before(async () => {
   t = await boot(process.env.TEST_DATABASE_URL ? { DATABASE_URL: process.env.TEST_DATABASE_URL } : {});
   if (process.env.TEST_DATABASE_URL) {
     const db = await t.getDb();
-    for (const name of ['credentials', 'websites', 'site_groups', 'icons', 'settings', 'sessions', 'login_attempts', 'users']) await db.run(`DELETE FROM ${name}`);
+    for (const name of ['users', 'login_attempts', 'oauth_states']) await db.run(`DELETE FROM ${name}`);
   }
-  me = await account(t.crypt);
+  me = await account(t.crypt, 'dung');
 });
 after(() => t.close());
 
@@ -30,15 +30,30 @@ test('chưa xác thực thì không đọc được gì', async () => {
   }
 });
 
-test('thiết lập lần đầu, và không thiết lập đè được', async () => {
-  assert.equal((await t.call('GET', '/api/auth/status')).body.initialized, false);
-  assert.equal((await t.call('POST', '/api/auth/setup', { ...me.body, kdf: { ...me.body.kdf, memoryKiB: 8 } })).status, 400);
-  assert.equal((await t.call('POST', '/api/auth/setup', me.body)).status, 201);
-  assert.equal((await t.call('POST', '/api/auth/setup', me.body, { keepJar: '1' })).status, 409);
+test('đăng ký, không trùng tên, có sẵn danh sách ứng dụng riêng', async () => {
+  assert.equal((await t.call('GET', '/api/auth/status')).body.user, null);
+  assert.equal((await t.call('POST', '/api/auth/register', { ...me.body, kdf: { ...me.body.kdf, memoryKiB: 8 } })).status, 400);
+  assert.equal((await t.call('POST', '/api/auth/register', { ...me.body, username: 'a@b.vn' })).status, 400);
+  const created = await t.call('POST', '/api/auth/register', me.body);
+  assert.equal(created.status, 201);
+  assert.equal(created.body.user.username, 'dung');
+  assert.ok(!created.text.includes('hash'), 'không trả về dữ liệu khóa');
+  const other = t.client();
+  assert.equal((await other.call('POST', '/api/auth/register', { ...me.body, email: '' })).status, 409);
+  assert.equal((await other.call('POST', '/api/auth/register', { ...me.body, username: 'khac' })).status, 409, 'trùng email');
+  assert.equal((await other.call('POST', '/api/auth/available', { ...me.body, username: 'DUNG' })).status, 409);
   const { sites, groups } = (await t.call('GET', '/api/websites')).body;
   assert.equal(sites.length, 9);
   assert.equal(groups.length, 5);
-  assert.ok(sites.every((s) => !s.hasCredential));
+});
+
+test('prelogin không để lộ tài khoản nào tồn tại', async () => {
+  const ask = async (identifier) => (await t.call('POST', '/api/auth/prelogin', { identifier })).body.kdf;
+  assert.deepEqual(await ask('dung'), me.body.kdf);
+  assert.deepEqual(await ask('DUNG@example.com '), me.body.kdf);
+  const fake = await ask('khong-co');
+  assert.deepEqual(await ask('khong-co'), fake);
+  assert.deepEqual(Object.keys(fake).sort(), Object.keys(me.body.kdf).sort());
 });
 
 test('mật khẩu được mã hóa, giải mã lại đúng, và không có bản rõ trên đĩa', async () => {
@@ -52,7 +67,7 @@ test('mật khẩu được mã hóa, giải mã lại đúng, và không có b�
   const again = await t.crypt.encryptJson(key, { username: 'dung', password: SECRET, note: '' }, `credential:${id}`);
   assert.notEqual(again.iv, credential.iv);
   const dump = JSON.stringify([await (await t.getDb()).all('SELECT * FROM credentials'), await (await t.getDb()).all('SELECT * FROM users')]);
-  for (const text of [SECRET, 'mật khẩu chủ', me.body.authKey, me.code]) assert.ok(!dump.includes(text));
+  for (const text of [SECRET, 'mật khẩu rất dài', me.body.authKey, me.code]) assert.ok(!dump.includes(text));
   const dbDir = path.join(t.dir, 'database');
   if (fs.existsSync(dbDir)) for (const f of fs.readdirSync(dbDir)) assert.ok(!fs.readFileSync(path.join(dbDir, f)).includes(SECRET), f);
 });
@@ -131,6 +146,35 @@ test('sao lưu, khôi phục; dữ liệu lỗi không làm mất dữ liệu c�
   assert.ok(fs.existsSync(path.join(t.dir, 'backups', stored.body.savedAs)));
 });
 
+test('tài khoản khác không đọc, sửa, xóa được dữ liệu của tôi', async () => {
+  const other = t.client();
+  const lan = await account(t.crypt, 'lan');
+  assert.equal((await other.call('POST', '/api/auth/register', lan.body)).status, 201);
+  const mine = (await t.call('GET', '/api/websites')).body;
+  const theirs = (await other.call('GET', '/api/websites')).body;
+  const mySite = mine.sites.find((s) => s.id === id);
+  assert.ok(!theirs.sites.some((s) => mine.sites.some((m) => m.id === s.id)));
+  assert.equal((await other.call('GET', `/api/websites/${id}/credential`)).body.credential, null);
+  assert.equal((await other.call('PUT', `/api/websites/${id}`, site({ name: 'Chiếm' }))).status, 404);
+  assert.equal((await other.call('POST', '/api/websites', site())).status, 409);
+  assert.equal((await other.call('DELETE', `/api/websites/${id}`)).status, 404);
+  assert.equal((await other.call('GET', `/api/websites/icons/${mySite.icon.slice(3)}`)).status, 404);
+  const own = crypto.randomUUID();
+  assert.equal((await other.call('POST', '/api/websites', site({ id: own, icon: mySite.icon }))).status, 400);
+  assert.equal((await other.call('POST', '/api/websites', site({ id: own, groupId: mine.groups[0].id }))).status, 400);
+  assert.equal((await other.call('PUT', `/api/settings/groups/${mine.groups[0].id}`, { name: 'Chiếm' })).status, 404);
+  await other.call('DELETE', `/api/settings/groups/${mine.groups[0].id}`);
+  await other.call('PUT', '/api/websites/order', { ids: mine.sites.map((s) => s.id).reverse() });
+  await other.call('PUT', '/api/settings', { theme: 'light', iconSize: 'large' });
+  const backup = (await other.call('GET', '/api/settings/backup')).body.data;
+  assert.ok(!JSON.stringify(backup).includes(id));
+  const stolen = { ...backup, sites: [{ ...mine.sites[0], groupId: mine.groups[0].id }], groups: [] };
+  assert.equal((await other.call('POST', '/api/settings/restore', stolen)).status, 400);
+  assert.equal((await other.call('POST', '/api/settings/restore', { ...backup, sites: [], groups: [] })).status, 200);
+  assert.deepEqual((await t.call('GET', '/api/websites')).body, mine, 'dữ liệu của tôi không đổi');
+  assert.equal((await t.call('GET', '/api/settings')).body.iconSize, 'medium');
+});
+
 test('CSRF, Host lạ và tiêu đề bảo mật', async () => {
   assert.equal((await t.call('POST', '/api/auth/logout', {}, { 'X-Portal': '' })).status, 403);
   assert.equal((await t.call('POST', '/api/auth/logout', {}, { Origin: 'https://evil.example' })).status, 403);
@@ -147,7 +191,7 @@ test('CSRF, Host lạ và tiêu đề bảo mật', async () => {
 
 test('khôi phục bằng mã, phiên khôi phục không đọc được kho', async () => {
   const oldCookie = t.jar.cookie;
-  const res = await t.call('POST', '/api/auth/recover', { recoveryKey: me.recovery.authKey });
+  const res = await t.call('POST', '/api/auth/recover', { identifier: 'dung', recoveryKey: me.recovery.authKey });
   assert.equal(res.status, 200);
   assert.deepEqual(await t.crypt.unwrapKey(me.recovery.kek, res.body.recoveryWrappedKey), me.raw);
   assert.equal((await t.call('GET', '/api/websites')).status, 401);
@@ -156,8 +200,8 @@ test('khôi phục bằng mã, phiên khôi phục không đọc được kho', 
   assert.equal((await t.call('POST', '/api/auth/reset', { next: { kdf, authKey: next.authKey, wrappedKey: await t.crypt.wrapKey(next.kek, me.raw) } })).status, 200);
   assert.equal((await t.call('GET', '/api/websites')).status, 200);
   assert.equal((await t.call('GET', '/api/websites', undefined, { cookie: oldCookie })).status, 401, 'phiên cũ bị đăng xuất');
-  assert.equal((await t.call('POST', '/api/auth/login', { authKey: me.body.authKey })).status, 403, 'mật khẩu cũ hết hiệu lực');
-  assert.equal((await t.call('POST', '/api/auth/login', { authKey: next.authKey })).status, 200);
+  assert.equal((await t.call('POST', '/api/auth/login', { identifier: 'dung', authKey: me.body.authKey })).status, 403, 'mật khẩu cũ hết hiệu lực');
+  assert.equal((await t.call('POST', '/api/auth/login', { identifier: 'dung@example.com', authKey: next.authKey })).status, 200);
   assert.equal((await t.call('POST', '/api/auth/password', { authKey: me.body.authKey, next: {} })).status, 403);
   me.next = next;
 });
@@ -170,13 +214,14 @@ test('phiên hết hạn khi không hoạt động', async () => {
 
 test('chống dò: gửi song song vẫn chỉ được 5 lần, sau đó mật khẩu đúng cũng phải chờ', async () => {
   const wrong = Buffer.alloc(32).toString('base64');
-  const results = await Promise.all(Array.from({ length: 20 }, () => t.call('POST', '/api/auth/login', { authKey: wrong })));
+  const results = await Promise.all(Array.from({ length: 20 }, () => t.call('POST', '/api/auth/login', { identifier: 'dung', authKey: wrong })));
   assert.equal(results.filter((r) => r.status === 403).length, 5);
   assert.equal(results.filter((r) => r.status === 429).length, 15);
-  const blocked = await t.call('POST', '/api/auth/login', { authKey: me.next.authKey });
+  const blocked = await t.call('POST', '/api/auth/login', { identifier: 'dung', authKey: me.next.authKey });
   assert.equal(blocked.status, 429);
   assert.ok(blocked.body.retryAfter > 0);
+  assert.equal((await t.client().call('POST', '/api/auth/login', { identifier: 'lan', authKey: wrong })).status, 403, 'người khác cùng mạng không bị khóa theo');
   const db = await t.getDb();
   await db.run('UPDATE login_attempts SET locked_until = 0');
-  assert.equal((await t.call('POST', '/api/auth/login', { authKey: me.next.authKey })).status, 200);
+  assert.equal((await t.call('POST', '/api/auth/login', { identifier: 'dung', authKey: me.next.authKey })).status, 200);
 });

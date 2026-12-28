@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../services/config.js';
 import { AppError } from '../services/errors.js';
-import { SCHEMA } from './schema.js';
+import { migrate } from './schema.js';
 
 async function openSqlite() {
   const { DatabaseSync } = await import('node:sqlite');
@@ -12,7 +12,6 @@ async function openSqlite() {
   fs.mkdirSync(dir, { recursive: true });
   const db = new DatabaseSync(path.join(dir, 'portal.db'));
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;');
-  for (const sql of SCHEMA) db.exec(sql);
 
   const direct = {
     all: async (sql, params = []) => db.prepare(sql).all(...params),
@@ -26,7 +25,7 @@ async function openSqlite() {
     queue = result.catch(() => {});
     return result;
   };
-  return {
+  const store = {
     kind: 'sqlite',
     all: (s, p) => enqueue(() => direct.all(s, p)),
     get: (s, p) => enqueue(() => direct.get(s, p)),
@@ -44,6 +43,8 @@ async function openSqlite() {
     }),
     close: async () => db.close(),
   };
+  await store.tx((t) => migrate(t, (name) => t.get("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?", [name])));
+  return store;
 }
 
 async function openPostgres() {
@@ -94,7 +95,7 @@ async function openPostgres() {
   await tx(async (t) => {
     await t.run('SELECT pg_advisory_xact_lock(727001)');
     await t.run('CREATE SCHEMA IF NOT EXISTS portal');
-    for (const sql of SCHEMA) await t.run(sql);
+    await migrate(t, (name) => t.get("SELECT 1 AS found FROM information_schema.tables WHERE table_schema = 'portal' AND table_name = ?", [name]));
   });
   return { kind: 'postgres', ...wrap(pool), tx, close: () => pool.end() };
 }

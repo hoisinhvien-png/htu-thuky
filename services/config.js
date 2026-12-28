@@ -16,6 +16,8 @@ export const config = {
   port: Number(process.env.PORT) || 3000,
   databaseUrl: process.env.DATABASE_URL || '',
   databaseCa: (process.env.DATABASE_CA_CERT || '').replace(/\\n/g, '\n'),
-  setupCode: process.env.SETUP_CODE || '',
+  allowSignup: process.env.ALLOW_SIGNUP !== '0',
+  googleId: (process.env.GOOGLE_CLIENT_ID || '').trim(),
+  googleSecret: (process.env.GOOGLE_CLIENT_SECRET || '').trim(),
   dataDir: process.env.PORTAL_DATA_DIR || ROOT,
 };

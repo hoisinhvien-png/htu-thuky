@@ -2,6 +2,7 @@
 import { api } from './api.js';
 import { copy } from './clipboard.js';
 import * as vault from './crypto.js';
+import { newPasswordFields, passwordPackage, recoveryCodeView, recoveryPackage } from './login.js';
 import { state } from './state.js';
 import { button, field, h, icon, modal, passwordInput, run, toast } from './ui.js';
 
@@ -26,31 +27,73 @@ export function siteIcon(site, preview) {
   return tile;
 }
 
-// Hỏi lại mật khẩu chủ. Máy chủ kiểm tra để áp dụng giới hạn số lần sai.
-export async function askMaster(reason) {
+// Hỏi mật khẩu và mở kho. Máy chủ kiểm tra để áp dụng giới hạn số lần sai.
+// Trả về { kek, authKey, rawKey }, hoặc null nếu người dùng đóng hộp thoại.
+export async function askPassword(reason) {
   let result = null;
   const password = passwordInput({ autofocus: true, autocomplete: 'current-password' });
   const error = h('div', { class: 'gate-error', role: 'alert' });
-  const submit = h('button', { type: 'submit', class: 'btn btn-primary', form: 'ask-master' }, 'Xác nhận');
+  const submit = h('button', { type: 'submit', class: 'btn btn-primary', form: 'ask-password' }, 'Xác nhận');
   const form = h('form', {
-    id: 'ask-master',
+    id: 'ask-password',
     onsubmit: (event) => {
       event.preventDefault();
       error.textContent = '';
       run(submit, async () => {
-        const keys = await vault.fromPassword(password.input.value, state.kdf);
+        const { kdf, wrappedKey } = await api('GET', '/auth/keys');
+        const keys = await vault.fromPassword(password.input.value, kdf);
         await api('POST', '/auth/verify', { authKey: keys.authKey });
-        result = keys;
+        const rawKey = await vault.unwrapKey(keys.kek, wrappedKey);
+        state.key ??= await vault.importVaultKey(rawKey);
+        result = { ...keys, rawKey };
         box.hide();
       }, (text) => { error.textContent = text; });
     },
-  }, h('p', {}, reason), field('Mật khẩu chủ', password.group), error);
-  const box = modal('Nhập lại mật khẩu chủ', form, [submit]);
+  }, h('p', {}, reason), field('Mật khẩu', password.group), error);
+  const box = modal('Nhập mật khẩu', form, [submit]);
   await box.closed;
   return result;
 }
 
-const allowed = async () => !state.settings.askPassword || Boolean(await askMaster('Cần xác nhận trước khi xem thông tin tài khoản.'));
+// Tài khoản đăng ký bằng Google chưa có mật khẩu, nên cần tạo một mật khẩu để khóa kho.
+async function createVault() {
+  const fields = newPasswordFields('Mật khẩu kho');
+  const error = h('div', { class: 'gate-error', role: 'alert' });
+  let created = false;
+  const submit = button('Tạo kho', null, () => run(submit, async () => {
+    const rawKey = vault.newVaultKey();
+    const code = vault.newRecoveryCode();
+    await api('POST', '/auth/vault', { ...await passwordPackage(fields.read(), rawKey), ...await recoveryPackage(code, rawKey) });
+    state.key = await vault.importVaultKey(rawKey);
+    state.user.hasVault = true;
+    created = true;
+    box.hide();
+    await box.closed;
+    await modal('Cất giữ mã khôi phục', h('div', {}, h('p', {}, 'Mã này giúp bạn đặt lại mật khẩu kho khi quên. Nó chỉ hiện một lần, hãy in ra hoặc chép lại ngay.'), recoveryCodeView(code))).closed;
+    finished();
+  }, (text) => { error.textContent = text; }), 'btn-primary');
+  let finished;
+  const done = new Promise((resolve) => { finished = resolve; });
+  const box = modal('Tạo mật khẩu kho', h('div', {},
+    h('p', {}, 'Các mật khẩu website được khóa bằng một mật khẩu riêng mà cả Google lẫn máy chủ đều không biết. Quên mật khẩu này và mất mã khôi phục thì không mở lại được.'),
+    fields.nodes, error), [submit]);
+  await box.closed;
+  if (created) await done;
+  return created;
+}
+
+// Bảo đảm kho đang mở. Trả về false nếu người dùng không muốn tiếp tục.
+export async function ensureVault() {
+  if (state.key) return true;
+  if (!state.user.hasVault) return createVault();
+  return Boolean(await askPassword('Kho mật khẩu đang khóa. Nhập mật khẩu tài khoản để mở.'));
+}
+
+// Vừa mở kho xong thì không hỏi lại lần nữa.
+async function confirmAccess() {
+  if (!state.key) return ensureVault();
+  return !state.settings.askPassword || Boolean(await askPassword('Cần xác nhận trước khi xem thông tin tài khoản.'));
+}
 
 async function loadCredential(site) {
   const { credential } = await api('GET', `/websites/${site.id}/credential`);
@@ -58,9 +101,13 @@ async function loadCredential(site) {
 }
 
 export async function openDetails(site, edit) {
-  const secret = site.hasCredential ? await loadCredential(site) : null;
   let confirmed = false;
-  const guard = async () => { confirmed ||= await allowed(); return confirmed; };
+  if (site.hasCredential && !state.key) {
+    if (!await ensureVault()) return;
+    confirmed = true;
+  }
+  const secret = site.hasCredential ? await loadCredential(site) : null;
+  const guard = async () => { confirmed ||= await confirmAccess(); return confirmed; };
   let hideTimer;
 
   const row = (label, value, actions) => h('div', { class: 'detail-row' }, h('div', { class: 'detail-label' }, label), value, h('div', { class: 'button-row' }, actions));
@@ -129,7 +176,7 @@ function normalizeUrl(text) {
 
 export async function openForm(site, done) {
   const editing = Boolean(site);
-  if (editing && site.hasCredential && !await allowed()) return;
+  if (editing && site.hasCredential && !await confirmAccess()) return;
   const secret = editing && site.hasCredential ? await loadCredential(site) : null;
   const draft = editing ? { ...site } : { id: crypto.randomUUID(), name: '', url: '', description: '', groupId: null, icon: 'bi:globe2', color: COLORS[0][0] };
   let photo = null;
@@ -181,7 +228,9 @@ export async function openForm(site, done) {
         if (!name.value.trim()) throw new Error('Vui lòng nhập tên nền tảng.');
         const body = { id: draft.id, name: name.value, url: normalizeUrl(url.value), description: description.value, groupId: group.value || null, icon: draft.icon, color: draft.color };
         const data = { username: username.value.trim(), password: password.input.value, note: note.value.trim() };
-        body.credential = Object.values(data).some(Boolean) ? await seal(state.key, draft.id, data) : null;
+        const hasData = Object.values(data).some(Boolean);
+        if (hasData && !await ensureVault()) return;
+        body.credential = hasData ? await seal(state.key, draft.id, data) : null;
         if (photo) body.icon = `up:${(await api('POST', '/websites/icons', { data: photo.split(',')[1] })).id}`;
         await (editing ? api('PUT', `/websites/${draft.id}`, body) : api('POST', '/websites', body));
         await done();

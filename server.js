@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import authRoutes from './routes/auth.js';
+import secretaryRoutes from './routes/secretary.js';
 import settingsRoutes from './routes/settings.js';
 import websiteRoutes from './routes/websites.js';
 import { config, ROOT } from './services/config.js';
@@ -48,6 +49,7 @@ app.use('/api', express.json({ limit: '500kb' }));
 app.use('/api/auth', authRoutes);
 app.use('/api/websites', websiteRoutes);
 app.use('/api/settings', settingsRoutes);
+app.use('/api/secretary', secretaryRoutes);
 
 app.use((req, res) => res.status(404).json({ error: 'Không tìm thấy nội dung.' }));
 

@@ -14,6 +14,9 @@ export function h(tag, props = {}, ...children) {
 
 export const icon = (name) => h('i', { class: `bi bi-${name}`, 'aria-hidden': 'true' });
 
+export const brand = (cls) => h('div', { class: cls }, h('img', { src: '/images/logo.svg', alt: '', width: 48, height: 48 }),
+  h('span', { class: 'wordmark', role: 'img', 'aria-label': 'Thư ký của bạn' }, h('span', {}, 'THƯ KÝ'), h('span', {}, 'CỦA BẠN')));
+
 export function button(label, iconName, onclick, cls = 'btn-outline-primary', props = {}) {
   return h('button', { type: 'button', class: `btn ${cls}`, onclick, ...props }, iconName && icon(iconName), label && h('span', {}, label));
 }

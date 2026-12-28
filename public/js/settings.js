@@ -1,5 +1,5 @@
 // Màn hình cài đặt: giao diện, bảo mật, nhóm, sao lưu và khôi phục.
-import { askMaster, seal, unseal } from './account.js';
+import { askPassword, ensureVault, seal, unseal } from './account.js';
 import { api } from './api.js';
 import * as vault from './crypto.js';
 import { newPasswordFields, passwordPackage, recoveryCodeView, recoveryPackage } from './login.js';
@@ -27,6 +27,31 @@ function appearance(refresh) {
     field('Cách hiển thị', select('view', [['grid', 'Dạng ô lưới'], ['list', 'Dạng danh sách']], refresh)));
 }
 
+function account() {
+  const displayName = h('input', { class: 'form-control', maxlength: 80, value: state.user.displayName });
+  const email = h('input', { class: 'form-control', type: 'email', maxlength: 200, value: state.user.email || '' });
+  const save = h('button', { type: 'submit', class: 'btn btn-primary' }, 'Lưu thông tin');
+  const google = h('div', { class: 'button-row' });
+  const paint = () => google.replaceChildren(state.user.hasGoogle
+    ? button('Gỡ liên kết Google', 'google', (e) => run(e.currentTarget, async () => {
+      state.user = (await api('DELETE', '/auth/google')).user;
+      paint();
+      toast('Đã gỡ liên kết Google.');
+    }))
+    : h('a', { class: 'btn btn-outline-primary', href: '/api/auth/google?link=1' }, icon('google'), h('span', {}, 'Liên kết tài khoản Google')));
+  paint();
+  return h('div', {},
+    h('p', {}, 'Tên đăng nhập: ', h('strong', {}, state.user.username)),
+    h('form', { onsubmit: (e) => {
+      e.preventDefault();
+      run(save, async () => {
+        state.user = (await api('PUT', '/auth/profile', { displayName: displayName.value, email: email.value })).user;
+        toast('Đã lưu thông tin tài khoản.');
+      });
+    } }, field('Họ và tên', displayName), field('Email', email, 'Có thể dùng email này thay tên đăng nhập.'), save),
+    (state.google || state.user.hasGoogle) && [h('hr'), google]);
+}
+
 function security(refresh) {
   const ask = h('input', { type: 'checkbox', class: 'form-check-input', id: 'ask-pass', role: 'switch', checked: state.settings.askPassword, onchange: () => run(ask, async () => {
     state.settings = await api('PUT', '/settings', { askPassword: ask.checked });
@@ -35,37 +60,36 @@ function security(refresh) {
   return h('div', {},
     field('Tự động khóa khi không sử dụng', select('autoLockMinutes', [1, 3, 5, 7, 10, 15, 30].map((n) => [n, `${n} phút`]), refresh), 'Nên để từ 5 đến 10 phút.'),
     field('Tự xóa mật khẩu đã sao chép', select('clipboardSeconds', [15, 30, 60, 120].map((n) => [n, `Sau ${n} giây`]), refresh), 'Nếu bạn đang ở trang khác, việc xóa diễn ra khi quay lại ứng dụng. Lịch sử clipboard của Windows (phím Windows + V) không tự xóa theo.'),
-    h('div', { class: 'form-check form-switch field' }, ask, h('label', { class: 'form-check-label', for: 'ask-pass' }, 'Hỏi lại mật khẩu chủ trước khi xem, sao chép hoặc sửa mật khẩu')),
+    h('div', { class: 'form-check form-switch field' }, ask, h('label', { class: 'form-check-label', for: 'ask-pass' }, 'Hỏi lại mật khẩu trước khi xem, sao chép hoặc sửa mật khẩu')),
     h('hr'),
-    h('div', { class: 'button-row' },
-      button('Đổi mật khẩu chủ', 'key', changePassword),
-      button('Tạo mã khôi phục mới', 'life-preserver', renewRecovery)));
+    state.user.hasVault
+      ? h('div', { class: 'button-row' },
+        button('Đổi mật khẩu', 'key', changePassword),
+        button('Tạo mã khôi phục mới', 'life-preserver', renewRecovery))
+      : button('Tạo mật khẩu kho', 'key', () => run(null, async () => { if (await ensureVault()) toast('Đã tạo mật khẩu kho.'); })));
 }
 
-const rawVaultKey = async (kek) => vault.unwrapKey(kek, (await api('GET', '/auth/keys')).wrappedKey);
-
 async function changePassword() {
-  const current = await askMaster('Nhập mật khẩu chủ hiện tại để tiếp tục.');
+  const current = await askPassword('Nhập mật khẩu hiện tại để tiếp tục.');
   if (!current) return;
   const fields = newPasswordFields();
   const error = h('div', { class: 'gate-error', role: 'alert' });
   const submit = button('Lưu mật khẩu mới', null, () => run(submit, async () => {
-    const next = await passwordPackage(fields.read(), await rawVaultKey(current.kek));
+    const next = await passwordPackage(fields.read(), current.rawKey);
     await api('POST', '/auth/password', { authKey: current.authKey, next });
-    state.kdf = next.kdf;
     box.hide();
-    toast('Đã đổi mật khẩu chủ. Các thiết bị khác đã bị đăng xuất.');
+    toast('Đã đổi mật khẩu. Các thiết bị khác đã bị đăng xuất.');
   }, (text) => { error.textContent = text; }), 'btn-primary');
-  const box = modal('Đổi mật khẩu chủ', h('div', {}, fields.nodes, error,
-    h('p', { class: 'form-text' }, 'Các tệp sao lưu cũ vẫn mở bằng mật khẩu chủ tại thời điểm sao lưu.')), [submit]);
+  const box = modal('Đổi mật khẩu', h('div', {}, fields.nodes, error,
+    h('p', { class: 'form-text' }, 'Các tệp sao lưu cũ vẫn mở bằng mật khẩu tại thời điểm sao lưu.')), [submit]);
 }
 
 async function renewRecovery() {
-  const current = await askMaster('Mã khôi phục cũ sẽ hết hiệu lực. Nhập mật khẩu chủ để tiếp tục.');
+  const current = await askPassword('Mã khôi phục cũ sẽ hết hiệu lực. Nhập mật khẩu để tiếp tục.');
   if (!current) return;
   await run(null, async () => {
     const code = vault.newRecoveryCode();
-    await api('POST', '/auth/recovery', { authKey: current.authKey, ...await recoveryPackage(code, await rawVaultKey(current.kek)) });
+    await api('POST', '/auth/recovery', { authKey: current.authKey, ...await recoveryPackage(code, current.rawKey) });
     modal('Mã khôi phục mới', h('div', {}, h('p', {}, 'Mã này chỉ hiện một lần. Hãy cất giữ ngay và hủy mã cũ.'), recoveryCodeView(code)));
   });
 }
@@ -102,6 +126,7 @@ function groups(reload) {
 }
 
 async function makeBackup() {
+  if (!await ensureVault()) return undefined;
   const { keys, data } = await api('GET', '/settings/backup');
   const file = { format: FORMAT, version: 1, createdAt: new Date().toISOString(), keys, payload: await vault.encryptJson(state.key, data, 'backup:1') };
   const { savedAs } = await api('POST', '/settings/backup', state.online ? {} : file);
@@ -133,14 +158,19 @@ function openRestore(file, reload) {
       if (isCode) attempts.unshift(async () => vault.unwrapKey((await vault.fromRecoveryCode(text)).kek, file.keys.recoveryWrappedKey));
       oldKey = await vault.importVaultKey(await Promise.any(attempts.map((f) => f())));
     } catch {
-      throw new Error('Mật khẩu chủ hoặc mã khôi phục không khớp với tệp sao lưu này.');
+      throw new Error('Mật khẩu hoặc mã khôi phục không khớp với tệp sao lưu này.');
     }
     const data = await vault.decryptJson(oldKey, file.payload, 'backup:1').catch(() => { throw new Error('Tệp sao lưu bị hỏng hoặc đã bị sửa.'); });
-    // Mã hóa lại từng tài khoản bằng khóa hiện tại, mật khẩu chủ hiện tại được giữ nguyên.
+    // Giữ lại một bản của dữ liệu hiện tại trước khi thay thế.
+    if (await makeBackup() === undefined) return;
+    // Cấp mã định danh mới (tệp có thể đến từ tài khoản khác) và mã hóa lại bằng khóa hiện tại.
+    const groupIds = new Map(data.groups.map((g) => [g.id, crypto.randomUUID()]));
+    data.groups = data.groups.map((g) => ({ ...g, id: groupIds.get(g.id) }));
     for (const site of data.sites) {
-      if (site.credential) site.credential = await seal(state.key, site.id, await unseal(oldKey, site.id, site.credential));
+      const id = crypto.randomUUID();
+      if (site.credential) site.credential = await seal(state.key, id, await unseal(oldKey, site.id, site.credential));
+      Object.assign(site, { id, groupId: groupIds.get(site.groupId) ?? null });
     }
-    await makeBackup(); // Giữ lại một bản của dữ liệu hiện tại trước khi thay thế.
     await api('POST', '/settings/restore', data);
     await reload();
     box.hide();
@@ -149,7 +179,7 @@ function openRestore(file, reload) {
   const when = new Date(file.createdAt);
   const box = modal('Khôi phục dữ liệu', h('div', {},
     h('p', {}, `Bản sao lưu ngày ${when.toLocaleString('vi-VN')}. Toàn bộ website và tài khoản hiện tại sẽ được thay bằng dữ liệu trong tệp. Ứng dụng tự tải về một bản sao lưu của dữ liệu hiện tại trước khi thay.`),
-    field('Mật khẩu chủ hoặc mã khôi phục của bản sao lưu', secret.group), error), [submit]);
+    field('Mật khẩu hoặc mã khôi phục của bản sao lưu', secret.group), error), [submit]);
 }
 
 function data(reload) {
@@ -166,9 +196,10 @@ function data(reload) {
   });
   const block = (title, text, ...buttons) => h('section', { class: 'data-block' }, h('h3', {}, title), h('p', {}, text), h('div', { class: 'button-row' }, buttons));
   return h('div', {},
-    block('Sao lưu toàn bộ', 'Tệp sao lưu gồm website, tài khoản và cài đặt, được mã hóa hoàn toàn. Mở lại bằng mật khẩu chủ hoặc mã khôi phục hiện tại.',
+    block('Sao lưu toàn bộ', 'Tệp sao lưu gồm website, tài khoản và cài đặt, được mã hóa hoàn toàn. Mở lại bằng mật khẩu hoặc mã khôi phục hiện tại.',
       button('Sao lưu ngay', 'shield-check', (e) => run(e.currentTarget, async () => {
         const savedAs = await makeBackup();
+        if (savedAs === undefined) return;
         toast(savedAs ? 'Đã tải tệp sao lưu về và lưu thêm một bản trong thư mục backups.' : 'Đã tải tệp sao lưu về máy.');
       }), 'btn-primary'),
       button('Khôi phục từ tệp', 'arrow-counterclockwise', () => restoreFile.click()), restoreFile),
@@ -183,6 +214,7 @@ function data(reload) {
 
 export function openSettings(refresh, reload) {
   const tabs = [
+    ['Tài khoản', 'person-circle', account],
     ['Giao diện', 'palette', () => appearance(refresh)],
     ['Bảo mật', 'shield-lock', () => security(refresh)],
     ['Nhóm', 'collection', () => groups(reload)],

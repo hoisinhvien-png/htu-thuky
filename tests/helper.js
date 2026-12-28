@@ -14,31 +14,35 @@ export async function boot(env = {}) {
   const { getDb } = await import('../database/db.js');
   const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;
-  const jar = { cookie: '' };
-  const call = async (method, url, body, headers = {}) => {
+  const client = (jar = { cookie: '' }) => ({ jar, call: async (method, url, body, headers = {}) => {
     const res = await fetch(base + url, {
-      method, body: body && JSON.stringify(body),
-      headers: { 'X-Portal': '1', 'Content-Type': 'application/json', cookie: jar.cookie, ...headers },
+      method, redirect: 'manual', body: body && JSON.stringify(body),
+      headers: { 'X-Portal': '1', 'Content-Type': 'application/json', cookie: [jar.cookie, jar.oauth].filter(Boolean).join('; '), ...headers },
     });
-    const set = res.headers.get('set-cookie');
-    if (set && !headers.keepJar) jar.cookie = set.split(';')[0];
+    for (const set of res.headers.getSetCookie()) {
+      if (/portal_session|__Host-portal=/.test(set)) jar.cookie = set.split(';')[0];
+      else if (!set.includes('Expires=Thu, 01 Jan 1970')) jar.oauth = set.split(';')[0];
+    }
+  
     const text = await res.text();
     let json;
     try { json = JSON.parse(text); } catch { json = null; }
     return { status: res.status, body: json, text, headers: res.headers };
-  };
-  return { dir, base, jar, call, crypt, getDb, close: async () => { server.close(); server.closeAllConnections(); await (await getDb()).close(); } };
+  } });
+  const { jar, call } = client();
+  return { dir, base, client, jar, call, crypt, getDb, close: async () => { server.close(); server.closeAllConnections(); await (await getDb()).close(); } };
 }
 
-export async function account(crypt, password = 'mật khẩu chủ rất dài') {
+export async function account(crypt, username, password = 'mật khẩu rất dài của tôi') {
   const raw = crypt.newVaultKey();
   const kdf = crypt.newKdf();
   const main = await crypt.fromPassword(password, kdf);
   const code = crypt.newRecoveryCode();
   const recovery = await crypt.fromRecoveryCode(code);
   return {
-    raw, code, main, recovery,
+    raw, code, main, recovery, username,
     body: {
+      username, displayName: `Người ${username}`, email: `${username}@example.com`,
       kdf, authKey: main.authKey, wrappedKey: await crypt.wrapKey(main.kek, raw),
       recoveryKey: recovery.authKey, recoveryWrappedKey: await crypt.wrapKey(recovery.kek, raw),
     },

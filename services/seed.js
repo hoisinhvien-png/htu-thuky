@@ -15,13 +15,13 @@ const SITES = [
   ['Dịch vụ công Đảng CSVN', 'https://dichvucong.dcs.vn/', 'Dịch vụ công của Đảng', 'Chính phủ điện tử', 'bi:file-earmark-text-fill', '#b3261e'],
 ];
 
-export async function seed(db) {
+export async function seed(db, userId) {
   const ids = {};
   for (const [position, name] of GROUPS.entries()) {
     ids[name] = crypto.randomUUID();
-    await db.run('INSERT INTO site_groups (id, name, position) VALUES (?, ?, ?)', [ids[name], name, position]);
+    await db.run('INSERT INTO site_groups (id, user_id, name, position) VALUES (?, ?, ?, ?)', [ids[name], userId, name, position]);
   }
   for (const [position, [name, url, description, group, icon, color]] of SITES.entries()) {
-    await insertSite(db, { id: crypto.randomUUID(), name, url, description, groupId: ids[group], icon, color }, position);
+    await insertSite(db, userId, { id: crypto.randomUUID(), name, url, description, groupId: ids[group], icon, color }, position);
   }
 }

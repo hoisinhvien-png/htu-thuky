@@ -11,13 +11,13 @@ const RULES = {
   askPassword: { fallback: false, valid: (v) => typeof v === 'boolean' },
 };
 
-export async function readSettings(db) {
-  const rows = await (db ?? await getDb()).all('SELECT name, value FROM settings');
+export async function readSettings(userId, db) {
+  const rows = await (db ?? await getDb()).all('SELECT name, value FROM settings WHERE user_id = ?', [userId]);
   const saved = Object.fromEntries(rows.map((r) => [r.name, JSON.parse(r.value)]));
   return Object.fromEntries(Object.entries(RULES).map(([name, rule]) => [name, saved[name] ?? rule.fallback]));
 }
 
-export async function writeSettings(values, db) {
+export async function writeSettings(userId, values, db) {
   const target = db ?? await getDb();
   for (const [name, value] of Object.entries(values ?? {})) {
     if (!Object.hasOwn(RULES, name) || !RULES[name].valid(value)) {
@@ -26,8 +26,8 @@ export async function writeSettings(values, db) {
   }
   for (const [name, value] of Object.entries(values ?? {})) {
     await target.run(
-      'INSERT INTO settings (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value',
-      [name, JSON.stringify(value)],
+      'INSERT INTO settings (user_id, name, value) VALUES (?, ?, ?) ON CONFLICT (user_id, name) DO UPDATE SET value = excluded.value',
+      [userId, name, JSON.stringify(value)],
     );
   }
 }

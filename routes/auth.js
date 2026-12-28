@@ -4,14 +4,23 @@ import { requireSession } from '../services/session.js';
 
 const router = Router();
 router.get('/status', auth.status);
-router.post('/setup', auth.setup);
+router.post('/prelogin', auth.prelogin);
+router.post('/available', auth.checkAvailable);
+router.post('/register', auth.register);
 router.post('/login', auth.login);
 router.post('/recover', auth.recover);
 router.post('/reset', requireSession('recovery'), auth.reset);
 router.post('/logout', auth.logout);
-router.post('/ping', requireSession(), auth.ping);
-router.post('/verify', requireSession(), auth.verify);
-router.get('/keys', requireSession(), auth.keys);
-router.post('/password', requireSession(), auth.changePassword);
-router.post('/recovery', requireSession(), auth.changeRecovery);
+router.get('/google', auth.googleStart);
+router.get('/google/callback', auth.googleCallback);
+
+router.use(requireSession()); // Từ đây trở xuống đều cần đăng nhập.
+router.post('/ping', auth.ping);
+router.post('/verify', auth.verify);
+router.get('/keys', auth.keys);
+router.post('/vault', auth.createVault);
+router.post('/password', auth.changePassword);
+router.post('/recovery', auth.changeRecovery);
+router.put('/profile', auth.updateProfile);
+router.delete('/google', auth.googleUnlink);
 export default router;

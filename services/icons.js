@@ -8,6 +8,7 @@ import { config } from './config.js';
 import { AppError } from './errors.js';
 
 const MAX_BYTES = 200 * 1024;
+const MAX_ICONS = 1000;
 const UUID = /^[0-9a-f-]{36}$/;
 const folder = path.join(config.dataDir, 'uploads', 'icons');
 const filePath = (id) => path.join(folder, `${id}.img`);
@@ -20,33 +21,36 @@ function detectMime(buf) {
   throw new AppError(400, 'Chỉ nhận ảnh PNG, JPG hoặc WebP.');
 }
 
-export async function saveIcon(base64, db) {
+export async function saveIcon(userId, base64, db) {
   if (typeof base64 !== 'string') throw new AppError(400, 'Thiếu dữ liệu ảnh.');
   const buf = Buffer.from(base64, 'base64');
   if (!buf.length || buf.length > MAX_BYTES) throw new AppError(400, 'Ảnh quá lớn.');
   const mime = detectMime(buf);
   const store = db ?? await getDb();
+  const { total } = await store.get('SELECT COUNT(*) AS total FROM icons WHERE user_id = ?', [userId]);
+  if (Number(total) >= MAX_ICONS) throw new AppError(400, 'Tài khoản đã lưu quá nhiều ảnh.');
   const id = crypto.randomUUID();
   const inDatabase = Boolean(config.databaseUrl);
   if (!inDatabase) {
     await fs.mkdir(folder, { recursive: true });
     await fs.writeFile(filePath(id), buf);
   }
-  await store.run('INSERT INTO icons (id, mime, data) VALUES (?, ?, ?)',
-    [id, mime, inDatabase ? buf.toString('base64') : null]);
+  await store.run('INSERT INTO icons (id, user_id, mime, data) VALUES (?, ?, ?, ?)',
+    [id, userId, mime, inDatabase ? buf.toString('base64') : null]);
   return id;
 }
 
-export async function loadIcon(id) {
+export async function loadIcon(userId, id) {
   if (!UUID.test(id)) return null;
-  const row = await (await getDb()).get('SELECT mime, data FROM icons WHERE id = ?', [id]);
+  const row = await (await getDb()).get('SELECT mime, data FROM icons WHERE id = ? AND user_id = ?', [id, userId]);
   if (!row) return null;
   const body = row.data ? Buffer.from(row.data, 'base64') : await fs.readFile(filePath(id)).catch(() => null);
   return body && { mime: row.mime, body };
 }
 
-export async function deleteIcon(id, db) {
+export async function deleteIcon(userId, id, db) {
   if (!UUID.test(id)) return;
-  await (db ?? await getDb()).run('DELETE FROM icons WHERE id = ?', [id]);
+  const removed = await (db ?? await getDb()).run('DELETE FROM icons WHERE id = ? AND user_id = ?', [id, userId]);
+  if (!Number(removed)) return;
   await fs.rm(filePath(id), { force: true }).catch(() => {});
 }
