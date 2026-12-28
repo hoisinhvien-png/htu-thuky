@@ -1,4 +1,4 @@
-# Cổng truy cập số cá nhân
+# Thư ký của bạn
 
 Mỗi người có một tài khoản riêng, tập hợp các website thường dùng vào một trang, kèm kho mật khẩu được mã hóa. Giao diện tiếng Việt, chữ lớn, dùng được trên máy tính, máy tính bảng và điện thoại.
 
@@ -21,6 +21,7 @@ Bản trên máy chỉ mở được từ chính máy đó. Dữ liệu nằm tr
 
 ## Chức năng
 
+- Trang chủ xem được khi chưa đăng nhập; muốn mở, thêm, sửa ứng dụng hay dùng Thư ký thì phải có tài khoản.
 - Đăng ký, đăng nhập bằng tên đăng nhập, email hoặc Google. Dữ liệu của mỗi tài khoản tách biệt.
 - Trang chủ dạng ô lưới hoặc danh sách, tìm kiếm không cần gõ dấu, lọc theo nhóm.
 - Thêm, sửa, xóa, kéo thả sắp xếp; tải logo hoặc chọn biểu tượng có sẵn.

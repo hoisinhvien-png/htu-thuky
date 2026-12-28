@@ -30,6 +30,16 @@ test('chưa xác thực thì không đọc được gì', async () => {
   }
 });
 
+test('chưa đăng nhập chỉ xem được danh sách mẫu, không đọc hay sửa được dữ liệu', async () => {
+  const guest = t.client();
+  const { apps } = (await guest.call('GET', '/api/auth/status')).body;
+  assert.ok(apps.sites.some((s) => s.name === 'Google Drive') && apps.sites.some((s) => s.name === 'Gmail'));
+  assert.ok(apps.sites.every((s) => !s.url), 'không kèm địa chỉ');
+  for (const [method, path] of [['GET', '/api/websites'], ['POST', '/api/websites'], ['GET', '/api/settings'], ['GET', '/api/secretary/badge']]) {
+    assert.equal((await guest.call(method, path, method === 'POST' ? { name: 'x' } : undefined)).status, 401, path);
+  }
+});
+
 test('đăng ký, không trùng tên, có sẵn danh sách ứng dụng riêng', async () => {
   assert.equal((await t.call('GET', '/api/auth/status')).body.user, null);
   assert.equal((await t.call('POST', '/api/auth/register', { ...me.body, kdf: { ...me.body.kdf, memoryKiB: 8 } })).status, 400);
@@ -43,7 +53,7 @@ test('đăng ký, không trùng tên, có sẵn danh sách ứng dụng riêng',
   assert.equal((await other.call('POST', '/api/auth/register', { ...me.body, username: 'khac' })).status, 409, 'trùng email');
   assert.equal((await other.call('POST', '/api/auth/available', { ...me.body, username: 'DUNG' })).status, 409);
   const { sites, groups } = (await t.call('GET', '/api/websites')).body;
-  assert.equal(sites.length, 9);
+  assert.equal(sites.length, 11);
   assert.equal(groups.length, 5);
 });
 
@@ -86,7 +96,7 @@ test('chặn URL nguy hiểm, SQL injection và ảnh giả', async () => {
   const name = "'); DROP TABLE websites; --";
   assert.equal((await t.call('PUT', `/api/websites/${id}`, site({ name }))).status, 200);
   const { sites } = (await t.call('GET', '/api/websites')).body;
-  assert.equal(sites.length, 10);
+  assert.equal(sites.length, 12);
   assert.equal(sites.find((s) => s.id === id).name, name);
   assert.ok(sites.find((s) => s.id === id).hasCredential, 'sửa mà không gửi credential thì giữ nguyên');
   const svg = Buffer.from('<svg onload="alert(1)"/>').toString('base64');

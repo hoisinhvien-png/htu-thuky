@@ -1,7 +1,7 @@
 {
   "name": "personal-digital-portal",
   "version": "1.0.0",
-  "description": "Cổng truy cập số cá nhân: quản lý website và tài khoản, mã hóa ngay trên trình duyệt",
+  "description": "Thư ký của bạn: quản lý website và tài khoản, mã hóa ngay trên trình duyệt",
   "private": true,
   "type": "module",
   "main": "server.js",

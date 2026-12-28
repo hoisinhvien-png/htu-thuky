@@ -70,7 +70,7 @@ if (isMain && !process.env.VERCEL) {
   const address = `http://localhost:${config.port}`;
   const server = app.listen(config.port, '127.0.0.1', (err) => {
     if (err) return;
-    console.log(`\n  Cổng truy cập số cá nhân đang chạy: ${address}\n  Giữ cửa sổ này mở. Nhấn Ctrl+C để dừng.\n`);
+    console.log(`\n  Thư ký của bạn đang chạy: ${address}\n  Giữ cửa sổ này mở. Nhấn Ctrl+C để dừng.\n`);
     if (process.env.OPEN_BROWSER === '1' && process.platform === 'win32') {
       spawn('cmd', ['/c', 'start', '', address], { detached: true, stdio: 'ignore' }).unref();
     }

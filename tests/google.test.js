@@ -35,7 +35,7 @@ test('lần đầu tạo tài khoản, lần sau vào đúng tài khoản đó',
   const { user, google } = (await mai.call('GET', '/api/auth/status')).body;
   assert.equal(google, true);
   assert.deepEqual([user.username, user.email, user.hasVault, user.hasGoogle], ['mai.le', 'mai.le@gmail.com', false, true]);
-  assert.equal((await mai.call('GET', '/api/websites')).body.sites.length, 9);
+  assert.equal((await mai.call('GET', '/api/websites')).body.sites.length, 11);
   assert.equal((await mai.call('DELETE', '/api/auth/google')).status, 409, 'chưa có mật khẩu thì không gỡ được');
   const again = t.client();
   await signIn(again, { email: 'doi-email@gmail.com' });
