@@ -18,7 +18,7 @@ export async function parse(req, res) {
   if (text.length > 5000) throw new AppError(400, 'Đoạn này dài quá 5.000 ký tự. Hãy chia thành nhiều lần.');
   const people = await tasks.listPeople(req.user.id);
   const accounts = new Map(people.map((p) => [p.name.toLowerCase(), p.account]));
-  const items = parseTasks(text, { people: people.map((p) => p.name) });
+  const items = parseTasks(text, { people: people.map((p) => p.name), spoken: req.body.spoken === true });
   res.json({ items: items.map((it) => ({ ...it, assigneeAccount: accounts.get(it.assigneeName.toLowerCase()) ?? '' })) });
 }
 

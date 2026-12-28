@@ -34,6 +34,18 @@ check('Mua giấy, mực, bút cho văn phòng trước ngày 5', [['todo', '202
 check('Kiểm tra email trong 2 giờ', [['todo', null, null, '', 'Kiểm tra email trong 2 giờ']]);
 check('nhờ lan soạn thư mời', [['todo', null, null, 'Lan', 'Soạn thư mời']], ['Lan']);
 
+const say = (text, expected) => test(`nói: ${text}`, () => assert.deepEqual(parseTasks(text, { today, spoken: true })
+  .map((t) => [t.status, t.dueDate ?? t.doneDate, t.dueTime, t.assigneeName, t.title]), expected));
+say('hôm nay tôi đã họp giao ban và gửi báo cáo tháng 12 ngày mai họp với phòng đào tạo lúc 8 giờ giao cho chị Lan, soạn kế hoạch Tết hạn thứ sáu', [
+  ['done', '2026-12-27', null, '', 'Họp giao ban'], ['done', '2026-12-27', null, '', 'Gửi báo cáo tháng 12'],
+  ['todo', '2026-12-28', '08:00', '', 'Họp với phòng đào tạo'], ['todo', '2027-01-01', null, 'Chị Lan', 'Soạn kế hoạch Tết']]);
+say('đã gửi báo cáo cho trường hôm qua ngày mai đi công tác Hà Nội', [
+  ['done', '2026-12-26', null, '', 'Gửi báo cáo cho trường'], ['todo', '2026-12-28', null, '', 'Đi công tác Hà Nội']]);
+say('tôi đang làm slide hội nghị tôi cần gọi điện cho nhà in trước ngày mùng 5 tháng 1', [
+  ['doing', null, null, '', 'Làm slide hội nghị'], ['todo', '2027-01-05', null, '', 'Gọi điện cho nhà in']]);
+say('gửi báo cáo cho trường trước ngày mai', [['todo', '2026-12-28', null, '', 'Gửi báo cáo cho trường']]);
+say('họp với đoàn trường 8 giờ 30 phút sáng thứ bảy', [['todo', '2027-01-02', '08:30', '', 'Họp với đoàn trường']]);
+
 test('không ghi năm thì chọn năm gần nhất, ngày không có thật thì bỏ qua', () => {
   assert.equal(read('Nộp quyết toán trước 15/1')[0][1], '2027-01-15');
   assert.equal(read('Đã nộp quyết toán ngày 15/1')[0][1], '2026-01-15');
@@ -48,5 +60,6 @@ test('đoạn trống, ký hiệu lạ và đoạn dài không làm hỏng bộ 
   parseTasks(`giao ${'việc '.repeat(990)}`);
   parseTasks(' '.repeat(4990) + 'x');
   parseTasks('1/'.repeat(2500));
+  for (const text of ['ngày mai họp '.repeat(380), 'giao cho '.repeat(550), 'hôm nay tôi đã '.repeat(330), 'nhờ a b c d '.repeat(400)]) parseTasks(text, { spoken: true });
   assert.ok(Date.now() - started < 3000, `mất ${Date.now() - started} ms`);
 });

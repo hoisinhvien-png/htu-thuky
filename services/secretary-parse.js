@@ -22,7 +22,7 @@ const ASSIGN = 'giao việc|giao(?! (?:ban|lưu|dịch|thông|hàng|nhận|tiế
 const FUTURE = 'sẽ|cần phải|cần|phải|sắp|định|dự kiến|dự định|nhớ|hãy';
 const LINKS = 'sắp tới|và sau đó|sau đó|rồi thì|rồi|ngoài ra|tiếp theo|tiếp đó|bên cạnh đó|còn lại|còn|nhưng|đồng thời|và|với lại|thì|cuối cùng';
 const DEADLINE = 'hạn chót là|hạn chót|thời hạn|hạn cuối|hạn là|hạn đến|hạn|deadline|chậm nhất là|chậm nhất|muộn nhất là|muộn nhất|trước khi hết|trước|đến hết|xong trong|xong trước';
-const DATE_PREP = `(?:(?:là|vào|trong|từ|đến|tới|ngay|lúc|xong)\\s+)*`;
+const DATE_PREP = `(?:(?:là|vào|trong|từ|đến|tới|ngay|lúc|xong|buổi|sáng|trưa|chiều|tối)\\s+)*`;
 const NUMBERS = { một: 1, hai: 2, ba: 3, bốn: 4, tư: 4, năm: 5, sáu: 6, bảy: 7, bẩy: 7, tám: 8, chín: 9, mười: 10 };
 const NUM = `\\d{1,2}|${Object.keys(NUMBERS).join('|')}`;
 const WEEKDAY = 'thứ\\s+(?:hai|ba|tư|năm|sáu|bảy|bẩy|[2-7])|t[2-7]|chủ\\s+nhật|cn';
@@ -93,9 +93,9 @@ const DATE_RULES = [
   ['(?:trong )?tháng này', (m, c) => (c.done ? null : endOfMonth(c.today))],
   ['cuối năm(?: nay)?', (m, c) => `${c.today.slice(0, 4)}-12-31`],
   ['(?:ngày |mùng |mồng )?(\\d{1,2})\\s*[/.-]\\s*(\\d{1,2})\\s*[/.-]\\s*(\\d{4}|\\d{2})', (m) => makeDay(m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]), m[2], m[1])],
-  ['(?:ngày |mùng |mồng )?(\\d{1,2})(?:\\s*/\\s*| tháng )(\\d{1,2})(?:(?: năm |\\s*/\\s*)(\\d{4}))?(?![/\\d])', (m, c) => nearYear(m, c),
+  ['(?:ngày )?(?:mùng |mồng )?(\\d{1,2})(?:\\s*/\\s*| tháng )(\\d{1,2})(?:(?: năm |\\s*/\\s*)(\\d{4}))?(?![/\\d])', (m, c) => nearYear(m, c),
     (m, c) => !rx('(?:số|quyết định|nghị định|thông tư|công văn|văn bản|phòng)\\s*:?\\s*$', c.bare).test(c.text.slice(0, m.index))],
-  ['(?:ngày |mùng |mồng )(\\d{1,2})(?!\\s*[/\\d])', (m, c) => {
+  ['(?:ngày mùng |ngày mồng |ngày |mùng |mồng )(\\d{1,2})(?!\\s*[/\\d])', (m, c) => {
     const [y, mo] = c.today.split('-').map(Number);
     for (const step of c.done ? [0, -1, -2] : [0, 1, 2]) {
       const base = new Date(Date.UTC(y, mo - 1 + step, 1));
@@ -129,7 +129,7 @@ function findDates(text, ctx) {
       if (day === null && !rx('này', ctx.bare).test(m[0])) continue;
       const lead = rx(`${L}((?:${DEADLINE}) *:? *)?${DATE_PREP}$`, ctx.bare).exec(text.slice(0, m.index));
       const start = lead ? lead.index : m.index;
-      const period = rx(`${L}(${PERIOD})${R}`, ctx.bare).exec(m[0])?.[1];
+      const period = rx(`${L}(${PERIOD})${R}`, ctx.bare).exec(`${lead?.[0] ?? ''} ${m[0]}`)?.[1];
       found.push({ start, end: m.index + m[0].length, day, deadline: Boolean(lead?.[1]), period: period && strip(period.toLowerCase()) });
       rest = rest.slice(0, m.index) + '\u0001'.repeat(m[0].length) + rest.slice(m.index + m[0].length);
     }
@@ -138,7 +138,7 @@ function findDates(text, ctx) {
 }
 
 function findTime(text, ctx) {
-  const pattern = rx(`${L}(?:(?:${DEADLINE}) )?(?:(?:vào|lúc|từ|khoảng|trước) )*(\\d{1,2})(?:\\s*(?:giờ|h|g)(?:\\s*(\\d{2})| rưỡi)?|:(\\d{2}))(?:\\s*(${PERIOD}))?${R}`, ctx.bare, 'giu');
+  const pattern = rx(`${L}(?:(?:${DEADLINE}) )?(?:(?:vào|lúc|từ|khoảng|trước) )*(\\d{1,2})(?:\\s*(?:giờ|h|g)(?:\\s*(\\d{2})(?: phút)?| rưỡi)?|:(\\d{2}))(?:\\s*(${PERIOD}))?${R}`, ctx.bare, 'giu');
   for (const m of text.matchAll(pattern)) {
     if (rx('(?:trong|suốt|mất|hết)(?: khoảng)? $', ctx.bare).test(text.slice(0, m.index))) continue; // "trong 2 giờ" là thời lượng.
     if (rx('^ (?:nữa|đồng hồ|liền|học|chuẩn)', ctx.bare).test(text.slice(m.index + m[0].length))) continue;
@@ -298,9 +298,42 @@ function splitClauses(sentence, ctx) {
 
 const countWords = (s) => (s.match(/[\p{L}\p{N}]+/gu) ?? []).length;
 
-export function parseTasks(input, { today = currentDay(), people = [] } = {}) {
-  const text = String(input ?? '').normalize('NFC').replace(/[\u0001\t\u00a0]/g, ' ');
-  const bare = text === strip(text);
+// Lời nói được chuyển thành chữ thường không có dấu câu. Thêm dấu chấm ở chỗ bắt đầu một việc khác:
+// "... tháng 12 ngày mai họp ...", "... giao cho Lan ...", "... tôi cần ...".
+const SPOKEN_DAY = `(?:sáng|trưa|chiều|tối|đêm) (?:hôm )?(?:nay|qua|mai)|hôm nay|hôm qua|ngày mai|ngày kia|tuần sau|tuần tới|(?:${WEEKDAY})(?: tuần sau| tuần tới| tuần này| này| tới)?`;
+const LEAD = `(?:(?:${SUBJECT}) )?(?:(?:${FUTURE}|đã|đang|vừa|mới|chưa) )*`;
+
+function punctuate(text, bare) {
+  let out = text
+    .replace(rx(` *${L}(?:dấu chấm|xuống dòng|việc tiếp theo(?: là)?)${R}[ ,.]*`, bare, 'giu'), '. ')
+    .replace(rx(` *${L}dấu phẩy${R}[ ,]*`, bare, 'giu'), ', ')
+    // Ngập ngừng sau tên người: "giao cho chị Lan, soạn kế hoạch".
+    .replace(rx(`(${L}(?:giao việc cho|giao cho|phân công cho|phân công|nhờ) (?:(?:${PEOPLE}) )?(?!(?:${VERBS})${R})[\\p{L}]+(?: (?!(?:${VERBS})${R})[\\p{L}]+){0,3}) *,`, bare, 'giu'), '$1');
+  const breaks = [
+    `(?:${SPOKEN_DAY}) (?:(?:lúc )?\\d{1,2} ?(?:giờ|h)(?: \\d{2}(?: phút)?| rưỡi)? )?${LEAD}(?:${VERBS})${R}`,
+    `(?:(?:${SUBJECT}) )?(?:đã |sẽ |cần |phải )?(?:giao việc cho|giao cho|phân công|nhờ) `,
+    `(?:${SUBJECT}) (?:${FUTURE}|đã|đang|vừa|còn|chưa) `,
+  ];
+  // Không cắt khi phần trước còn dở: "trước | ngày mai", "hôm nay | tôi đã", "và | giao cho".
+  const openSource = (extra) => rx(`(?:^|[.,;:\\n]|${L}(?:vào|trước|từ|đến|tới|hạn|hạn chót|chậm nhất|muộn nhất|trong|là|lúc|ngày|buổi|cho|của|để|${extra}${LINKS}|${SPOKEN_DAY}|${SUBJECT}|${FUTURE}|đã|đang|vừa|mới|chưa|sáng|trưa|chiều|tối)) *$`, bare);
+  // "8 giờ | sáng mai" còn dở, nhưng "lúc 8 giờ | giao cho Lan" thì đã trọn.
+  const open = [openSource('\\d+ (?:giờ|h)|'), openSource(''), openSource('')];
+  // "hôm qua | ngày mai đi": hai ngày liền nhau thì ngày sau mở đầu việc mới.
+  const day = rx(`${L}(?:${SPOKEN_DAY}) *$`, bare);
+  for (const [i, source] of breaks.entries()) {
+    out = out.replace(rx(` +(?=${source})`, bare, 'giu'), (gap, index) => {
+      const before = out.slice(0, index);
+      if (open[i].test(before) && !(i === 0 && day.test(before))) return gap;
+      return '. ';
+    });
+  }
+  return out;
+}
+
+export function parseTasks(input, { today = currentDay(), people = [], spoken = false } = {}) {
+  const raw = String(input ?? '').normalize('NFC').replace(/[\u0001\t\u00a0]/g, ' ');
+  const bare = raw === strip(raw);
+  const text = spoken ? punctuate(raw, bare) : raw;
   const base = { today, bare, people };
   const items = [];
   let heading = {};

@@ -2,6 +2,7 @@
 import { api } from './api.js';
 import { STATUS, accountFor, openMail, openReceived, openReport, openTask, peopleList, select, shift, showDate } from './secretary-forms.js';
 import { state } from './state.js';
+import { listen, voiceSupported } from './secretary-voice.js';
 import { button, h, icon, run, toast } from './ui.js';
 
 const EXAMPLE = 'Hôm nay đã họp giao ban và gửi báo cáo tháng. Giao cho Lan soạn kế hoạch Tết, hạn thứ 6. Sáng mai 8h họp với phòng Đào tạo.';
@@ -29,19 +30,59 @@ const context = () => ({ people: data.people, today: data.today, done: reload })
 
 // --- Kể việc và xem lại trước khi lưu ---
 function compose() {
+  let spoken = false; // Lời nói không có dấu câu nên cần tách theo cách riêng.
   const text = h('textarea', { class: 'form-control', rows: 3, maxlength: 5000, id: 'secretary-text', placeholder: EXAMPLE, value: sessionStorage.getItem(draftKey()) ?? '',
-    oninput: () => sessionStorage.setItem(draftKey(), text.value),
+    oninput: () => { if (!text.value.trim()) spoken = false; sessionStorage.setItem(draftKey(), text.value); },
     onkeydown: (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submit.click(); } });
   const submit = button('Tách thành việc', 'list-check', () => run(submit, async () => {
-    const { items } = await api('POST', '/secretary/parse', { text: text.value });
+    const { items } = await api('POST', '/secretary/parse', { text: text.value, spoken });
     if (!items.length) { toast('Chưa thấy việc nào trong đoạn này. Hãy thử viết rõ hơn.', 'error'); return; }
-    review(items, () => { text.value = ''; sessionStorage.removeItem(draftKey()); });
+    review(items, () => { text.value = ''; spoken = false; sessionStorage.removeItem(draftKey()); });
   }), 'btn-primary');
+  let session = null;
+  const paintMic = (on) => {
+    mic.replaceChildren(icon(on ? 'stop-fill' : 'mic-fill'), h('span', {}, on ? 'Xong, tách việc' : 'Nói'));
+    mic.classList.toggle('listening', on);
+    text.readOnly = on;
+    submit.disabled = on;
+    live.textContent = on ? 'Đang nghe, bạn cứ nói…' : '';
+  };
+  const speak = () => {
+    if (session) { session.stop(); return; }
+    const before = text.value.trim();
+    const join = (said) => [before, said].filter(Boolean).join(before && !/[.!?\n]$/.test(before) ? '. ' : ' ').slice(0, 5000);
+    try {
+      session = listen({
+        alive: () => mic.isConnected,
+        ontext: (said, partial) => {
+          text.value = join([said, partial].filter(Boolean).join(', '));
+          text.scrollTop = text.scrollHeight;
+          sessionStorage.setItem(draftKey(), text.value);
+        },
+        onend: (said, failure) => {
+          session = null;
+          paintMic(false);
+          text.value = join(said);
+          sessionStorage.setItem(draftKey(), text.value);
+          if (failure) toast(failure, 'error');
+          else if (!said) toast('Chưa nghe thấy gì. Hãy nói gần micro hơn rồi thử lại.', 'error');
+          if (said) { spoken = true; submit.click(); }
+        },
+      });
+      paintMic(true);
+    } catch { toast('Không mở được micro. Hãy thử lại, hoặc gõ chữ.', 'error'); }
+  };
+  const mic = button('', null, speak, 'btn-accent secretary-mic');
+  const live = h('p', { class: 'secretary-live', role: 'status' });
+  if (voiceSupported) paintMic(false);
   return h('section', { class: 'secretary-compose' },
     h('label', { for: 'secretary-text', class: 'secretary-ask' }, 'Bạn đã làm gì, sắp làm gì?'),
     text,
     h('div', { class: 'secretary-compose-foot' },
-      h('p', { class: 'form-text' }, 'Viết như đang nói. Bạn được xem lại từng việc trước khi lưu.'), submit));
+      h('p', { class: 'form-text' }, voiceSupported ? 'Bấm Nói rồi kể việc, hoặc gõ chữ. Bạn được xem lại trước khi lưu.' : 'Viết như đang nói. Bạn được xem lại từng việc trước khi lưu. Muốn nói thay vì gõ, hãy mở trang bằng Chrome.'),
+      h('div', { class: 'button-row' }, voiceSupported && mic, submit)),
+    live,
+    voiceSupported && h('p', { class: 'form-text secretary-voice-note' }, 'Khi bạn bấm Nói, trình duyệt có thể gửi giọng nói tới máy chủ của hãng (Chrome là Google) để đổi thành chữ. Đừng đọc mật khẩu hay thông tin mật.'));
 }
 
 function reviewRow(item, onremove) {
